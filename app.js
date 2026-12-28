@@ -538,6 +538,7 @@
   function switchView(name) {
     if (name !== 'practice') cancelAutoNext();
     if (name !== 'exam') cancelExamAutoNext();
+    if (name !== 'video') $('#guideVideo')?.pause();
     activeView = name;
     $$('.view').forEach(v => v.classList.toggle('active', v.id === `view-${name}`));
     $$('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.view === name));
@@ -657,6 +658,7 @@
 
   $('#quickPracticeBtn').addEventListener('click', () => switchView('practice'));
   $('#quickExamBtn').addEventListener('click', () => switchView('exam'));
+  $('#quickVideoBtn')?.addEventListener('click', () => switchView('video'));
   $('#dashRetryWrongBtn').addEventListener('click', () => {
     if (filterByScope('wrong').length === 0) return showToast('Hiện chưa có câu nào trả lời sai. Tuyệt vời!');
     $('#practiceScope').value = 'wrong'; $('#practiceCount').value = '999';
@@ -736,10 +738,22 @@
   let autoNextTimer = null;
 
   function syncAutoNextUI() {
-    $('#practiceAutoNext').checked = Boolean(state.autoNext);
-    $('#practiceAutoDelayRight').value = String(state.autoDelayRight);
-    $('#practiceAutoDelayWrong').value = String(state.autoDelayWrong);
-    $('#practiceAutoDelayWrap').classList.toggle('disabled', !state.autoNext);
+    const enabled = Boolean(state.autoNext);
+    const pToggle = $('#practiceAutoNext');
+    if (pToggle) pToggle.checked = enabled;
+    const pRight = $('#practiceAutoDelayRight');
+    if (pRight) pRight.value = String(state.autoDelayRight);
+    const pWrong = $('#practiceAutoDelayWrong');
+    if (pWrong) pWrong.value = String(state.autoDelayWrong);
+    $('#practiceAutoDelayWrap')?.classList.toggle('disabled', !enabled);
+
+    const dToggle = $('#dashAutoNext');
+    if (dToggle) dToggle.checked = enabled;
+    const dRight = $('#dashAutoDelayRight');
+    if (dRight) dRight.value = String(state.autoDelayRight);
+    const dWrong = $('#dashAutoDelayWrong');
+    if (dWrong) dWrong.value = String(state.autoDelayWrong);
+    $('#dashAutoDelayWrap')?.classList.toggle('disabled', !enabled);
   }
   function cancelAutoNext() {
     if (autoNextTimer) { clearTimeout(autoNextTimer); autoNextTimer = null; }
@@ -775,14 +789,33 @@
   });
   $('#practiceAutoDelayRight').addEventListener('input', () => {
     const v = parseFloat($('#practiceAutoDelayRight').value);
-    if (Number.isFinite(v)) { state.autoDelayRight = Math.max(0.3, Math.min(10, v)); saveState(); }
+    if (Number.isFinite(v)) { state.autoDelayRight = Math.max(0.3, Math.min(10, v)); saveState(); syncAutoNextUI(); }
   });
   $('#practiceAutoDelayRight').addEventListener('blur', syncAutoNextUI);
   $('#practiceAutoDelayWrong').addEventListener('input', () => {
     const v = parseFloat($('#practiceAutoDelayWrong').value);
-    if (Number.isFinite(v)) { state.autoDelayWrong = Math.max(0.3, Math.min(10, v)); saveState(); }
+    if (Number.isFinite(v)) { state.autoDelayWrong = Math.max(0.3, Math.min(10, v)); saveState(); syncAutoNextUI(); }
   });
   $('#practiceAutoDelayWrong').addEventListener('blur', syncAutoNextUI);
+
+  $('#dashAutoNext')?.addEventListener('change', () => {
+    state.autoNext = $('#dashAutoNext').checked;
+    saveState(); syncAutoNextUI();
+    if (!state.autoNext) cancelAutoNext();
+    showToast(state.autoNext
+      ? `Đã bật tự động chuyển câu (Đúng ${state.autoDelayRight}s · Sai ${state.autoDelayWrong}s).`
+      : 'Đã tắt tự động chuyển câu.');
+  });
+  $('#dashAutoDelayRight')?.addEventListener('input', () => {
+    const v = parseFloat($('#dashAutoDelayRight').value);
+    if (Number.isFinite(v)) { state.autoDelayRight = Math.max(0.3, Math.min(10, v)); saveState(); }
+  });
+  $('#dashAutoDelayRight')?.addEventListener('blur', syncAutoNextUI);
+  $('#dashAutoDelayWrong')?.addEventListener('input', () => {
+    const v = parseFloat($('#dashAutoDelayWrong').value);
+    if (Number.isFinite(v)) { state.autoDelayWrong = Math.max(0.3, Math.min(10, v)); saveState(); }
+  });
+  $('#dashAutoDelayWrong')?.addEventListener('blur', syncAutoNextUI);
 
   function getPracticeRangePool() {
     let from = parseInt($('#practiceFrom').value, 10);
@@ -1586,6 +1619,134 @@
     if (pSession && !$('#practiceRunner').classList.contains('hidden')) persistPracticeSession();
     if (eSession && !eSession.finished && !$('#examRunner').classList.contains('hidden')) persistExamSession();
   });
+
+  // ==================== VIDEO GUIDE ====================
+  // Nếu triển khai lên GitHub Pages, bạn có thể dán thẳng link YouTube/Drive vào đây:
+  const DEFAULT_VIDEO_EMBED_URL = '';
+  const VIDEO_STORAGE_KEY = 'moto_250_video_prefs_v1';
+
+  function loadVideoPrefs() {
+    try { return JSON.parse(localStorage.getItem(VIDEO_STORAGE_KEY) || '{}') || {}; } catch { return {}; }
+  }
+  function saveVideoPrefs(patch) {
+    try { localStorage.setItem(VIDEO_STORAGE_KEY, JSON.stringify({ ...loadVideoPrefs(), ...patch })); } catch {}
+  }
+
+  function toEmbedUrl(raw) {
+    const url = String(raw || '').trim();
+    if (!url) return null;
+    try {
+      const u = new URL(url);
+      if (u.hostname.includes('youtu.be')) {
+        const id = u.pathname.replace('/', '');
+        if (id) return `https://www.youtube.com/embed/${encodeURIComponent(id)}?rel=0`;
+      }
+      if (u.hostname.includes('youtube.com')) {
+        const v = u.searchParams.get('v');
+        if (v) return `https://www.youtube.com/embed/${encodeURIComponent(v)}?rel=0`;
+        const m = u.pathname.match(/\/(embed|shorts)\/([^/?]+)/);
+        if (m) return `https://www.youtube.com/embed/${encodeURIComponent(m[2])}?rel=0`;
+      }
+      if (u.hostname.includes('drive.google.com')) {
+        const m = u.pathname.match(/\/d\/([^/]+)/) || [null, u.searchParams.get('id')];
+        if (m && m[1]) return `https://drive.google.com/file/d/${encodeURIComponent(m[1])}/preview`;
+      }
+      return null;
+    } catch { return null; }
+  }
+
+  function applyVideoSource(embedRaw) {
+    const videoEl = $('#guideVideo');
+    const iframeEl = $('#guideIframe');
+    const fallbackEl = $('#videoFallback');
+    const noteEl = $('#videoSourceNote');
+    if (!videoEl || !iframeEl || !fallbackEl) return;
+    const embedUrl = toEmbedUrl(embedRaw);
+    if (embedUrl) {
+      videoEl.pause();
+      videoEl.classList.add('hidden');
+      fallbackEl.classList.add('hidden');
+      iframeEl.src = embedUrl;
+      iframeEl.classList.remove('hidden');
+      noteEl.innerHTML = 'Đang phát video nhúng từ đường dẫn trực tuyến (phù hợp cho GitHub Pages).';
+    } else {
+      iframeEl.src = '';
+      iframeEl.classList.add('hidden');
+      fallbackEl.classList.add('hidden');
+      videoEl.classList.remove('hidden');
+      noteEl.innerHTML = 'Đang phát tệp cục bộ: <code>lý thuyết 250 câu.mp4</code>. Vị trí xem được lưu tự động khi dùng video cục bộ.';
+    }
+  }
+
+  (function initVideoGuide() {
+    const videoEl = $('#guideVideo');
+    const inputEl = $('#videoEmbedInput');
+    const notesEl = $('#videoNotes');
+    const prefs = loadVideoPrefs();
+    const initialEmbed = prefs.embedUrl || DEFAULT_VIDEO_EMBED_URL;
+    if (inputEl && initialEmbed) inputEl.value = initialEmbed;
+    if (initialEmbed) applyVideoSource(initialEmbed);
+
+    if (videoEl) {
+      if (prefs.currentTime && Number.isFinite(prefs.currentTime)) {
+        videoEl.addEventListener('loadedmetadata', () => {
+          if (prefs.currentTime < videoEl.duration - 2) videoEl.currentTime = prefs.currentTime;
+        }, { once: true });
+      }
+      let lastSavedAt = 0;
+      videoEl.addEventListener('timeupdate', () => {
+        const now = Date.now();
+        if (now - lastSavedAt > 4000) {
+          lastSavedAt = now;
+          saveVideoPrefs({ currentTime: Math.floor(videoEl.currentTime) });
+        }
+      });
+      videoEl.addEventListener('error', () => {
+        if (!$('#guideIframe').classList.contains('hidden')) return;
+        videoEl.classList.add('hidden');
+        $('#videoFallback')?.classList.remove('hidden');
+      }, true);
+    }
+
+    $$('#videoSpeedChips .chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const rate = parseFloat(btn.dataset.rate) || 1;
+        $$('#videoSpeedChips .chip').forEach(c => c.classList.toggle('active', c === btn));
+        if (videoEl) videoEl.playbackRate = rate;
+        showToast(`Tốc độ phát: ${rate}x`);
+      });
+    });
+
+    $('#applyVideoEmbedBtn')?.addEventListener('click', () => {
+      const raw = inputEl?.value.trim() || '';
+      if (!toEmbedUrl(raw)) return showToast('Link chưa hợp lệ. Hãy dùng link YouTube hoặc Google Drive.');
+      saveVideoPrefs({ embedUrl: raw });
+      applyVideoSource(raw);
+      showToast('Đã chuyển sang phát video từ link trực tuyến.');
+    });
+
+    $('#resetLocalVideoBtn')?.addEventListener('click', () => {
+      saveVideoPrefs({ embedUrl: '' });
+      if (inputEl) inputEl.value = '';
+      applyVideoSource('');
+      showToast('Đã chuyển về tệp video cục bộ.');
+    });
+
+    if (notesEl) {
+      notesEl.value = prefs.notes || '';
+      notesEl.addEventListener('input', () => saveVideoPrefs({ notes: notesEl.value }));
+    }
+
+    $('#videoToCh4Btn')?.addEventListener('click', () => {
+      $('#practiceScope').value = 'ch4'; $('#practiceCount').value = '999';
+      switchView('practice'); startPracticeSession();
+    });
+    $('#videoToCh5Btn')?.addEventListener('click', () => {
+      $('#practiceScope').value = 'ch5'; $('#practiceCount').value = '999';
+      switchView('practice'); startPracticeSession();
+    });
+    $('#videoToExamBtn')?.addEventListener('click', () => switchView('exam'));
+  })();
 
   // ==================== INIT ====================
   syncAutoNextUI();
